@@ -7,7 +7,8 @@
 #   Day 2 - start screen, 7 scenes, choice buttons, cash/reputation/items display
 #   Day 3 - dice rolls, item bonuses, random rate shock, cash and reputation
 #           limits, crash at £0 and Gemini narration (with a fallback)
-# Day 4 will add the full endings (see TODOs).
+#   Day 4 - four endings (big-time lender, still standing, bust, shut down),
+#           ending summary with Gemini narration, and restart
 # ================================================================
 
 import os
@@ -244,6 +245,70 @@ def show_continue_button(text="Continue"):
 
 
 # ================================================================
+# 4b. ENDINGS
+# Each ending has a title, a message and a fallback description.
+# Python picks the ending; Gemini only describes it.
+# ================================================================
+ENDINGS = {
+    "big_lender": ("🏆 CASH: Big-time lender!", "success",
+                   "You smashed the £250,000 target",
+                   "Investors are queuing up to work with you. Your company is the talk of the City."),
+    "still_standing": ("🙂 CASH: Still standing", "info",
+                       "You survived the year but missed the £250,000 target",
+                       "It was a tough year, but your doors are still open. There's always next year."),
+    "bust": ("💥 CRASH: Bust!", "error",
+             "Your cash hit £0 and the company went bust",
+             "The bailiffs arrive to take the office furniture. Your company is finished."),
+    "shut_down": ("🚨 CRASH: Shut down by the regulator", "error",
+                  "The regulator found the shady cash fee during your year-end audit",
+                  "Officers march into your office with a warning letter. Your licence is cancelled."),
+}
+
+
+def show_ending(ending):
+    """Show the ending screen: result, Gemini description, summary and restart."""
+    title, style, outcome, fallback = ENDINGS[ending]
+    st.header(title)
+
+    # Generate the description once and save it, so it doesn't change on every click
+    if "ending_story" not in st.session_state:
+        st.session_state.ending_story = generate_story("Ending", "reach the end of the year",
+                                                       outcome, fallback)
+    if style == "success":
+        st.balloons()
+        st.success(st.session_state.ending_story)
+    elif style == "error":
+        st.error(st.session_state.ending_story)
+    else:
+        st.info(st.session_state.ending_story)
+
+    # Summary of how the player did
+    st.subheader("Your year in numbers")
+    cash_col, rep_col, scene_col = st.columns(3)
+    with cash_col:
+        st.metric("💷 Final cash", money(st.session_state.cash),
+                  delta=money(st.session_state.cash - 100000).replace("£-", "-£"))
+    with rep_col:
+        st.metric("⭐ Reputation", f"{st.session_state.reputation} / {st.session_state.max_reputation}")
+    with scene_col:
+        st.metric("📍 Scenes played", f"{st.session_state.scene_number + 1} of {len(st.session_state.scenes)}")
+    items = ", ".join(st.session_state.inventory) if st.session_state.inventory else "none"
+    st.write(f"🎒 Items collected: {items}")
+
+    if st.button("🔄 Play again"):
+        restart_game()
+
+
+def choose_year_end_ending():
+    """Decide the ending at year-end. Order matters: the shady fee is checked first."""
+    if st.session_state.took_shady_fee:
+        return "shut_down"
+    if st.session_state.cash >= 250000:
+        return "big_lender"
+    return "still_standing"
+
+
+# ================================================================
 # 5. SIDEBAR
 # ================================================================
 with st.sidebar:
@@ -274,15 +339,12 @@ if not st.session_state.game_started:
             st.warning("Please enter a company name first.")
 
 # ================================================================
-# 7. CRASH: CASH HIT £0
-# TODO day 4: full endings screen (big-time lender, still standing, bust, shut down)
+# 7. CRASH: CASH HIT £0 (can happen after any loss)
 # ================================================================
 elif st.session_state.game_over == "bust":
-    st.error(f"💥 CRASH! {st.session_state.company} has run out of cash and gone bust.")
     if st.session_state.result_message:
         st.write(st.session_state.result_message)
-    if st.button("🔄 Try again"):
-        restart_game()
+    show_ending("bust")
 
 # ================================================================
 # 8. THE SCENES
@@ -403,7 +465,7 @@ else:
 
     # ------------------------------------------------------------
     # SCENE 5 — SHADY CASH BUYER (the Legal Team changes what happens)
-    # TODO day 4: taking the fee leads to the "shut down" ending
+    # Taking the fee is remembered and leads to the "shut down" ending at year-end
     # ------------------------------------------------------------
     elif scene == "shady_buyer":
         show_scene("🕶️ Shady cash buyer",
@@ -422,7 +484,8 @@ else:
                     change_cash(40000)
                     change_reputation(-2)
                     st.session_state.took_shady_fee = True
-                    set_result("bad", "You take the cash. +£40,000, but people are talking. Reputation -2.")
+                    set_result("bad", "You take the cash. +£40,000, but people are talking. Reputation -2. "
+                               "Will anyone check your books?")
         else:
             show_result()
             show_continue_button()
@@ -459,16 +522,9 @@ else:
             show_continue_button()
 
     # ------------------------------------------------------------
-    # SCENE 7 — YEAR-END ACCOUNTS
-    # TODO day 4: endings (big-time lender, still standing, bust, shut down)
+    # SCENE 7 — YEAR-END ACCOUNTS (picks one of the endings)
     # ------------------------------------------------------------
     elif scene == "year_end":
         show_scene("📒 Year-end accounts",
-                   f"The year is over. {st.session_state.company} finished with "
-                   f"{money(st.session_state.cash)}.")
-        if st.session_state.cash >= 250000:
-            st.success("🎉 You hit the £250,000 target!")
-        else:
-            st.info("You didn't hit the target this time.")
-        if st.button("🔄 Play again"):
-            restart_game()
+                   f"The year is over and the auditors arrive to check {st.session_state.company}'s books.")
+        show_ending(choose_year_end_ending())
