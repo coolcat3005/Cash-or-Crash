@@ -1,13 +1,13 @@
 # ================================================================
 # CASH OR CRASH
 # Run a risky bridging loan company and grow your cash before you go bust.
-# Run with: python -m streamlit run cash_or_crash.py
+# Run with: py -m streamlit run cash_or_crash.py
 #
 # Includes:
 #   Day 2 - start screen, 7 scenes, choice buttons, cash/reputation/items display
 #   Day 3 - dice rolls, item bonuses, random rate shock, cash and reputation
 #           limits, crash at £0 and Gemini narration (with a fallback)
-#   Day 4 - four endings (big-time lender, still standing, bust, shut down),
+#   Day 4 - eight endings that depend on cash, reputation and choices,
 #           ending summary with Gemini narration, and restart
 # ================================================================
 
@@ -17,6 +17,7 @@ import random
 import streamlit as st
 from dotenv import load_dotenv
 from google import genai
+from google.genai import types
 
 # ================================================================
 # 0. GEMINI SETUP
@@ -25,7 +26,11 @@ from google import genai
 # ================================================================
 load_dotenv()
 api_key = os.getenv("GEMINI_API_KEY")
-client = genai.Client(api_key=api_key) if api_key else None
+# timeout=15000 means Gemini gives up after 15 seconds, so the game never gets stuck
+client = genai.Client(
+    api_key=api_key,
+    http_options=types.HttpOptions(timeout=15000),
+) if api_key else None
 
 # ================================================================
 # 1. PAGE SETUP
@@ -59,6 +64,8 @@ def start_game(company):
     st.session_state.action_complete = False
     st.session_state.game_over = ""
     st.session_state.took_shady_fee = False
+    st.session_state.reported_shady = False
+    st.session_state.deals_passed = 0
 
 
 def restart_game():
@@ -130,9 +137,11 @@ def run_deal(loan, interest, target, scene_name):
     if roll >= target:
         change_cash(interest)
         outcome = f"The borrower repays the loan with {money(interest)} interest"
-        story = generate_story(scene_name, f"lend {money(loan)}", outcome,
-                               "The borrower pays you back on time, with interest.")
-        set_result("good", f"{dice_text(roll, bonus)} Repaid! +{money(interest)}. {story}")
+        set_result("good", f"{dice_text(roll, bonus)} Repaid! +{money(interest)}.",
+                   scene_name,
+                   f"lend {money(loan)}",
+                   outcome,
+                   "The borrower pays you back on time, with interest.")
     else:
         if has_item("Legal Team"):
             lost = int(loan * 0.3)
@@ -144,8 +153,8 @@ def run_deal(loan, interest, target, scene_name):
             change_cash(-lost)
             outcome = f"The borrower defaults and the player loses the whole {money(lost)} loan"
             fallback = "The borrower stops answering your calls. The money is gone."
-        story = generate_story(scene_name, f"lend {money(loan)}", outcome, fallback)
-        set_result("bad", f"{dice_text(roll, bonus)} Default! -{money(lost)}. {story}")
+        set_result("bad", f"{dice_text(roll, bonus)} Default! -{money(lost)}.",
+                   scene_name, f"lend {money(loan)}", outcome, fallback)
 
 
 # ================================================================
@@ -218,11 +227,28 @@ def show_player_info():
     st.divider()
 
 
-def set_result(result_type, message):
-    """Save what happened so it stays on screen after the rerun."""
+# Fun loading messages shown while Gemini writes the story
+LOADING_MESSAGES = [
+    "📞 Calling the borrower...",
+    "🧮 Counting the cash...",
+    "🏦 Waiting for the bank transfer...",
+    "📄 Checking the paperwork...",
+    "🤝 Shaking hands on the deal...",
+]
+
+
+def set_result(result_type, message, scene=None, action="", outcome="", fallback=""):
+    """Save what happened so it stays on screen after the rerun.
+    The result is saved FIRST (with the normal fallback text), so if the player
+    clicks again while Gemini is thinking, they can't get the money twice.
+    Then Gemini is asked for a better description."""
     st.session_state.result_type = result_type
-    st.session_state.result_message = message
+    st.session_state.result_message = f"{message} {fallback}".strip()
     st.session_state.action_complete = True
+    if scene:
+        with st.spinner(random.choice(LOADING_MESSAGES), show_time=True):
+            story = generate_story(scene, action, outcome, fallback)
+        st.session_state.result_message = f"{message} {story}".strip()
     st.rerun()
 
 
@@ -250,9 +276,21 @@ def show_continue_button(text="Continue"):
 # Python picks the ending; Gemini only describes it.
 # ================================================================
 ENDINGS = {
+    "city_legend": ("👑 CASH: City legend!", "success",
+                    "You beat the £250,000 target AND kept an excellent reputation",
+                    "Rich and respected. Newspapers call you the most trusted lender in London."),
     "big_lender": ("🏆 CASH: Big-time lender!", "success",
                    "You smashed the £250,000 target",
                    "Investors are queuing up to work with you. Your company is the talk of the City."),
+    "honest_hero": ("🤝 CASH: Honest hero", "success",
+                    "You missed the target, but reported the shady buyer and kept an excellent reputation",
+                    "You didn't make a fortune, but everyone knows your word is good. Clients trust you."),
+    "played_safe": ("🛡️ CASH: Played it safe", "info",
+                    "You passed on both loan deals and ended the year without taking big risks",
+                    "No big wins, no big losses. Your bank manager is happy, but your investors are bored."),
+    "hanging_on": ("😬 CASH: Hanging by a thread", "info",
+                   "You survived the year, but with less than £50,000 left",
+                   "You count every penny and hope next year is kinder."),
     "still_standing": ("🙂 CASH: Still standing", "info",
                        "You survived the year but missed the £250,000 target",
                        "It was a tough year, but your doors are still open. There's always next year."),
@@ -269,11 +307,15 @@ def show_ending(ending):
     """Show the ending screen: result, Gemini description, summary and restart."""
     title, style, outcome, fallback = ENDINGS[ending]
     st.header(title)
+    ending_number = list(ENDINGS).index(ending) + 1
+    st.caption(f"Ending {ending_number} of {len(ENDINGS)}. Play again to find the others!")
 
     # Generate the description once and save it, so it doesn't change on every click
     if "ending_story" not in st.session_state:
-        st.session_state.ending_story = generate_story("Ending", "reach the end of the year",
-                                                       outcome, fallback)
+        st.session_state.ending_story = fallback
+        with st.spinner("📒 The auditors are checking your books...", show_time=True):
+            st.session_state.ending_story = generate_story("Ending", "reach the end of the year",
+                                                           outcome, fallback)
     if style == "success":
         st.balloons()
         st.success(st.session_state.ending_story)
@@ -300,11 +342,21 @@ def show_ending(ending):
 
 
 def choose_year_end_ending():
-    """Decide the ending at year-end. Order matters: the shady fee is checked first."""
+    """Decide the ending at year-end. The order matters: the first match wins."""
+    cash = st.session_state.cash
+    rep = st.session_state.reputation
     if st.session_state.took_shady_fee:
         return "shut_down"
-    if st.session_state.cash >= 250000:
+    if cash >= 250000 and rep >= 4:
+        return "city_legend"
+    if cash >= 250000:
         return "big_lender"
+    if st.session_state.reported_shady and rep >= 4:
+        return "honest_hero"
+    if cash < 50000:
+        return "hanging_on"
+    if st.session_state.deals_passed == 2:
+        return "played_safe"
     return "still_standing"
 
 
@@ -368,31 +420,35 @@ else:
                     if roll >= 5:
                         change_cash(150000)
                         add_item("Investor Backing")
-                        story = generate_story("Investor pitch", "make a bold pitch",
-                                               "The investors back the company with £150,000",
-                                               "The investors love your confidence.")
-                        set_result("good", f"🎲 You rolled {roll}. +£150,000 and Investor Backing! {story}")
+                        set_result("good", f"🎲 You rolled {roll}. +£150,000 and Investor Backing!",
+                                   "Investor pitch",
+                                   "make a bold pitch",
+                                   "The investors back the company with £150,000",
+                                   "The investors love your confidence.")
                     else:
                         change_reputation(-1)
-                        story = generate_story("Investor pitch", "make a bold pitch",
-                                               "The investors think the promises are too big and walk out. Reputation -1",
-                                               "The investors laugh and walk out.")
-                        set_result("bad", f"🎲 You rolled {roll}. No investment, reputation -1. {story}")
+                        set_result("bad", f"🎲 You rolled {roll}. No investment, reputation -1.",
+                                   "Investor pitch",
+                                   "make a bold pitch",
+                                   "The investors think the promises are too big and walk out. Reputation -1",
+                                   "The investors laugh and walk out.")
             with safe_col:
                 st.caption("Wins on a 3 or more: +£50,000")
                 if st.button("🛡️ Safe pitch"):
                     roll = roll_dice()
                     if roll >= 3:
                         change_cash(50000)
-                        story = generate_story("Investor pitch", "make a safe pitch",
-                                               "The investors put in £50,000",
-                                               "A steady pitch wins a small investment.")
-                        set_result("good", f"🎲 You rolled {roll}. +£50,000. {story}")
+                        set_result("good", f"🎲 You rolled {roll}. +£50,000.",
+                                   "Investor pitch",
+                                   "make a safe pitch",
+                                   "The investors put in £50,000",
+                                   "A steady pitch wins a small investment.")
                     else:
-                        story = generate_story("Investor pitch", "make a safe pitch",
-                                               "The investors are not convinced and invest nothing",
-                                               "The investors aren't convinced.")
-                        set_result("info", f"🎲 You rolled {roll}. No investment this time. {story}")
+                        set_result("info", f"🎲 You rolled {roll}. No investment this time.",
+                                   "Investor pitch",
+                                   "make a safe pitch",
+                                   "The investors are not convinced and invest nothing",
+                                   "The investors aren't convinced.")
         else:
             show_result()
             show_continue_button()
@@ -436,6 +492,7 @@ else:
                     run_deal(60000, 12000, 3, "Auction buyer deal")
             with pass_col:
                 if st.button("🚫 Pass"):
+                    st.session_state.deals_passed += 1
                     set_result("info", "You pass on the deal. Your cash stays safe.")
         else:
             show_result()
@@ -458,6 +515,7 @@ else:
                     run_deal(80000, 60000, 5, "Risky developer deal")
             with pass_col:
                 if st.button("🚫 Pass"):
+                    st.session_state.deals_passed += 1
                     set_result("info", "Too risky. You walk away.")
         else:
             show_result()
@@ -476,6 +534,7 @@ else:
                 if st.button("🔍 Check the papers"):
                     if has_item("Legal Team"):
                         change_reputation(1)
+                        st.session_state.reported_shady = True
                         set_result("good", "Your lawyer spots fake documents. You report it. Reputation +1.")
                     else:
                         set_result("info", "You can't tell if the papers are real, so you turn the deal down.")
@@ -509,14 +568,17 @@ else:
                 if loss:
                     change_cash(-loss)
                     outcome = f"Borrowers miss payments and the company loses {money(loss)}"
-                    story = generate_story("Interest rate shock", "check the loan book", outcome,
-                                           "Phones ring all morning with borrowers who can't pay.")
-                    set_result("bad", f"🎲 Shock level {shock}. -{money(loss)}. {story}")
+                    set_result("bad", f"🎲 Shock level {shock}. -{money(loss)}.",
+                               "Interest rate shock",
+                               "check the loan book",
+                               outcome,
+                               "Phones ring all morning with borrowers who can't pay.")
                 else:
-                    story = generate_story("Interest rate shock", "check the loan book",
-                                           "Every borrower keeps paying, so the company loses nothing",
-                                           "Your borrowers hold steady. Lucky.")
-                    set_result("good", f"🎲 Shock level {shock}. No losses! {story}")
+                    set_result("good", f"🎲 Shock level {shock}. No losses!",
+                               "Interest rate shock",
+                               "check the loan book",
+                               "Every borrower keeps paying, so the company loses nothing",
+                               "Your borrowers hold steady. Lucky.")
         else:
             show_result()
             show_continue_button()

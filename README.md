@@ -4,6 +4,12 @@ Run a risky bridging loan company, gamble on deals, and grow your cash before yo
 
 Cash or Crash is an interactive story game built with **Python**, **Streamlit** and **Gemini AI**. You start a bridging loan company with £100,000 and have one year to grow it to £250,000. Every choice is a risk: pitch to investors, hire experts, lend money on property deals and decide whether to trust a shady buyer.
 
+## Play it online
+
+**[Play Cash or Crash here](https://cash-or-crash.streamlit.app/)**
+
+No download needed. It works in any web browser.
+
 ## How to play
 
 1. Name your company and click **Open for business**.
@@ -30,6 +36,7 @@ Cash or Crash is an interactive story game built with **Python**, **Streamlit** 
 - **Eight endings** that depend on your cash, reputation and choices (see below).
 - **Restart** at any time from the sidebar.
 - **Gemini AI narration** describes what happens. Python always decides the outcome first, and the game still works if the AI is unavailable.
+- **Loading messages** like "Calling the borrower..." show while Gemini is writing, and Gemini gives up after 15 seconds so the game never gets stuck.
 
 ## The eight endings
 
@@ -48,7 +55,7 @@ Cash or Crash is an interactive story game built with **Python**, **Streamlit** 
 
 1. Install the libraries:
    ```
-   python -m pip install -r requirements.txt
+   py -m pip install -r requirements.txt
    ```
 2. Optional: to turn on AI narration, create a file called `.env` in this folder containing your Gemini API key:
    ```
@@ -57,7 +64,7 @@ Cash or Crash is an interactive story game built with **Python**, **Streamlit** 
    The `.env` file is listed in `.gitignore`, so it is never uploaded to GitHub.
 3. Run the game:
    ```
-   python -m streamlit run cash_or_crash.py
+   py -m streamlit run cash_or_crash.py
    ```
 
 ## Built with
