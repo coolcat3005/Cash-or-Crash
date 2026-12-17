@@ -74,4 +74,4 @@ No download needed. It works in any web browser.
 - Google Gemini (`google-genai`)
 - python-dotenv
 
-Made by Reem Jouzaa as part of the Code Nation Level 2 Coding with AI course.
+Made by R as part of the Code Nation Level 2 Coding with AI course.
